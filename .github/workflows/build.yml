@@ -59,6 +59,10 @@ jobs:
           PEEKY_SIGN_KEY: ${{ secrets.PEEKY_SIGN_KEY }}
         run: node installer/sign.mjs dist/Peeky-Setup.exe
 
+      - name: Verify updater signature
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node installer/verify-sign.mjs dist/Peeky-Setup.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: Peeky-Windows-${{ env.VERSION }}
