@@ -1424,7 +1424,7 @@ body.spider #side .ic {
 
 /* ------------------------------------------------ Expanded glassmorphic stack & floating 3D cards */
 body.spider #stack {
-  top: 52px;
+  top: calc(16px + var(--h));
   padding: 5px 0 8px;
   transform-origin: 50% 0;
   transform: translateY(-8px) scale(.94, .88);
@@ -2115,7 +2115,7 @@ body.jarvis #side .ic {
 
 /* ------------------------------------------------ Expanded Stark Armored & Holographic Glass Stack (#stack) */
 body.jarvis #stack {
-  top: 84px;
+  top: calc(48px + var(--h));
   width: 452px; margin-left: -226px;
   padding: 7px 0 9px;
   transform-origin: 50% 0;

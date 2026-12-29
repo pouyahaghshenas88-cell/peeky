@@ -2407,6 +2407,20 @@ function drawGoo(t, dt, on, live) {
 // The cloud outside the pill: puffs all round its edge (melted together like the goo), and under a thundercloud
 // rain, and a bolt of lightning on every strong beat.
 const FX_W = 780, FX_H = 120;
+// The custom effects were designed around a 36px pill at y=8. Map that
+// coordinate system to the actual pill height, including its size transition.
+function themePillGeometry() {
+  const top = island.offsetTop || 8;
+  const height = island.offsetHeight || (st.iconSize === 'normal' ? 36 : 42);
+  return { top, height, bottom: top + height, scaleY: height / 36 };
+}
+function beginPillGeometry(g, p) {
+  g.save();
+  g.translate(0, p.top);
+  g.scale(1, p.scaleY);
+  g.translate(0, -8);
+}
+function pillLocalY(y, p = themePillGeometry()) { return 8 + (y - p.top) / p.scaleY; }
 const fx = $('#fx'), fxG = fx.getContext('2d');
 function sizeFx() {
   const dpr = window.devicePixelRatio || 1;
@@ -2713,7 +2727,8 @@ function updateSpCursor(t, dt) {
     spCssAt = t;
     const bs = document.body.style, W = Math.max(70, island.clientWidth);
     const rx = has ? clamp((st.cx - (winW * 0.5 - W * 0.5)) / W * 100, 0, 100) : 50;
-    const ry = has ? clamp((st.cy - 8) / SKY_H * 100, 0, 100) : 25;
+    const p = themePillGeometry();
+    const ry = has ? clamp((st.cy - p.top) / p.height * 100, 0, 100) : 25;
     bs.setProperty('--sp-mx', rx.toFixed(1) + '%');
     bs.setProperty('--sp-my', ry.toFixed(1) + '%');
     bs.setProperty('--sp-ma', spMa.toFixed(2));
@@ -2721,7 +2736,7 @@ function updateSpCursor(t, dt) {
     bs.setProperty('--sp-py', (-spMy * 2.5).toFixed(1) + 'px');
     if (st.stackOpen && has) {
       bs.setProperty('--sp-sx', clamp((st.cx - (winW * 0.5 - 208)) / 416 * 100, 0, 100).toFixed(1) + '%');
-      bs.setProperty('--sp-sy', clamp((st.cy - 52) / 280 * 100, 0, 100).toFixed(1) + '%');
+      bs.setProperty('--sp-sy', clamp((st.cy - stackEl.getBoundingClientRect().top) / 280 * 100, 0, 100).toFixed(1) + '%');
     }
   }
 }
@@ -2895,10 +2910,10 @@ function spScallop(g, ox, oy, ax, ay, bx, by, pull, col, lw, shA) {
   const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5;
   spSilk(g, ax, ay, mx + (ox - mx) * pull, my + (oy - my) * pull, bx, by, col, lw, shA, -1);
 }
-function spSpring(s, nx, ny, fxCx, dt, pluck) {
+function spSpring(s, nx, ny, fxCx, dt, pluck, pill) {
   const winW = window.innerWidth || FX_W;
   if (!reducedMotion && st.cx !== undefined) {
-    const mx = st.cx - winW * 0.5 + fxCx, my = st.cy;
+    const mx = st.cx - winW * 0.5 + fxCx, my = pillLocalY(st.cy, pill);
     const dx = mx - nx, dy = my - ny, d = Math.hypot(dx, dy);
     if (d < 46 && d > 0.5) {
       const f = (1 - d / 46) * (1 - d / 46);
@@ -3078,8 +3093,12 @@ function drawStackWebShoot(g, now, cx, pillW) {
   const p = el / spStackShoot.dur;
   const shoot = 1 - Math.pow(1 - clamp(p / 0.45, 0, 1), 3);
   const fade = p < 0.55 ? 1 : 1 - Math.pow((p - 0.55) / 0.45, 1.5);
-  const sH = clamp(stackEl.offsetHeight || 180, 60, 296);
-  const sTop = 52, sBot = Math.min(FX_SP_H - 8, sTop + sH), sHalf = 207;
+  const r = stackEl.getBoundingClientRect();
+  const sH = clamp(r.height || stackEl.offsetHeight || 180, 60, 296);
+  const pill = themePillGeometry();
+  const sTop = r.height ? r.top : pill.bottom + 8;
+  const sBot = Math.min(FX_SP_H - 8, sTop + sH), sHalf = r.width ? r.width / 2 - 12 : 207;
+  const anchorY = pill.bottom - 0.5;
   const anchorHalf = Math.min(pillW * 0.42, 165);
 
   g.save();
@@ -3087,18 +3106,18 @@ function drawStackWebShoot(g, now, cx, pillW) {
   // Controlled red & blue ambient anchor glows as silk slings downward
   const gl = g.createRadialGradient(cx - sHalf + 24, sTop + 14, 2, cx - sHalf + 24, sTop + 14, 54);
   gl.addColorStop(0, `rgba(240,68,73,${(0.24 * fade).toFixed(3)})`); gl.addColorStop(1, 'rgba(240,68,73,0)');
-  g.fillStyle = gl; g.fillRect(cx - sHalf - 30, 36, 110, 90);
+  g.fillStyle = gl; g.fillRect(cx - sHalf - 30, sTop - 16, 110, 90);
   const gr = g.createRadialGradient(cx + sHalf - 24, sTop + 14, 2, cx + sHalf - 24, sTop + 14, 54);
   gr.addColorStop(0, `rgba(57,139,224,${(0.24 * fade).toFixed(3)})`); gr.addColorStop(1, 'rgba(57,139,224,0)');
-  g.fillStyle = gr; g.fillRect(cx + sHalf - 80, 36, 110, 90);
+  g.fillStyle = gr; g.fillRect(cx + sHalf - 80, sTop - 16, 110, 90);
 
   for (const dir of [-1, 1]) {
     const ax = cx + dir * anchorHalf, edge = cx + dir * sHalf;
     // Outer frame silk line shooting down the side of the glass panel
     g.strokeStyle = `rgba(16,27,50,${(0.32 * fade).toFixed(3)})`; g.lineWidth = 1.8;
-    spQuadPart(g, ax, 43.5, edge + dir * 12, sTop + sH * 0.25, edge + dir * 2, sBot - 10, shoot, false);
+    spQuadPart(g, ax, anchorY, edge + dir * 12, sTop + sH * 0.25, edge + dir * 2, sBot - 10, shoot, false);
     g.strokeStyle = `rgba(232,237,245,${(0.88 * fade).toFixed(3)})`; g.lineWidth = 1.1;
-    const tip = spQuadPart(g, ax, 43.5, edge + dir * 12, sTop + sH * 0.25, edge + dir * 2, sBot - 10, shoot, true);
+    const tip = spQuadPart(g, ax, anchorY, edge + dir * 12, sTop + sH * 0.25, edge + dir * 2, sBot - 10, shoot, true);
     if (tip && p < 0.78) {
       const [tx, ty, m0x, m0y] = tip;
       const dx = tx - m0x, dy = ty - m0y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
@@ -3112,16 +3131,16 @@ function drawStackWebShoot(g, now, cx, pillW) {
     }
     // Outer flare strand + blue secondary bracing strand
     g.strokeStyle = `rgba(232,237,245,${(0.76 * fade).toFixed(3)})`; g.lineWidth = 0.85;
-    spQuadPart(g, ax - dir * 18, 43.5, edge + dir * 22, sTop + 18, edge + dir * 16, sTop + Math.min(115, sH * 0.62), shoot, false);
+    spQuadPart(g, ax - dir * 18, anchorY, edge + dir * 22, sTop + 18, edge + dir * 16, sTop + Math.min(115, sH * 0.62), shoot, false);
     g.strokeStyle = `rgba(57,139,224,${(0.44 * fade).toFixed(3)})`; g.lineWidth = 0.82;
-    spQuadPart(g, cx + dir * 32, 43.5, cx + dir * 125, sTop + 4, edge - dir * 6, sTop + 26, shoot, false);
+    spQuadPart(g, cx + dir * 32, anchorY, cx + dir * 125, sTop + 4, edge - dir * 6, sTop + 26, shoot, false);
 
     // Scalloped cross-rungs uniting the two side strands
     if (shoot > 0.35) {
       for (const u of [0.35, 0.68]) {
-        const p1 = spQPt(ax, 43.5, edge + dir * 12, sTop + sH * 0.25, edge + dir * 2, sBot - 10, u * shoot * 0.7);
-        const p2 = spQPt(ax - dir * 18, 43.5, edge + dir * 22, sTop + 18, edge + dir * 16, sTop + Math.min(115, sH * 0.62), u * shoot);
-        spScallop(g, ax, 43.5, p1[0], p1[1], p2[0], p2[1], 0.2, `rgba(255,255,255,${(0.68 * fade).toFixed(3)})`, 0.72, 0.2 * fade);
+        const p1 = spQPt(ax, anchorY, edge + dir * 12, sTop + sH * 0.25, edge + dir * 2, sBot - 10, u * shoot * 0.7);
+        const p2 = spQPt(ax - dir * 18, anchorY, edge + dir * 22, sTop + 18, edge + dir * 16, sTop + Math.min(115, sH * 0.62), u * shoot);
+        spScallop(g, ax, anchorY, p1[0], p1[1], p2[0], p2[1], 0.2, `rgba(255,255,255,${(0.68 * fade).toFixed(3)})`, 0.72, 0.2 * fade);
       }
     }
   }
@@ -3147,18 +3166,19 @@ function drawSpider(t, dt, on, live) {
   const g = fxG, W = Math.max(70, island.offsetWidth || island.clientWidth), cx = FX_W * 0.5;
   const x0 = cx - W * 0.5, x1 = cx + W * 0.5;
   g.clearRect(0, 0, FX_W, FX_SP_H);
-  g.save();
+  const pill = themePillGeometry();
+  beginPillGeometry(g, pill);
   g.globalAlpha = clamp((skyA - 0.45) / 0.5, 0, 1);
   g.lineCap = 'round'; g.lineJoin = 'round';
 
   // Elastic spring physics for 3D hanging silk strands (mouse proximity/velocity + gentle air + music beat)
   const beatPluck = live && !reducedMotion && bass - bassSlow > 0.11 ? (16 + bass * 26) : 0;
   const spanL = clamp(W * 0.44, 38, 78), spanR = clamp(W * 0.36, 30, 64);
-  spSpring(spStrands[0], x0 + 11, 5, cx, dt, beatPluck * 0.25);
-  spSpring(spStrands[1], x1 - 13, 5, cx, dt, -beatPluck * 0.25);
-  spSpring(spStrands[2], x0 + spanL * 0.32, 54, cx, dt, beatPluck);
-  spSpring(spStrands[3], x0 + spanL * 0.52, 53, cx, dt, beatPluck * 0.8);
-  spSpring(spStrands[4], x1 - spanR * 0.42, 50, cx, dt, beatPluck * 0.9);
+  spSpring(spStrands[0], x0 + 11, 5, cx, dt, beatPluck * 0.25, pill);
+  spSpring(spStrands[1], x1 - 13, 5, cx, dt, -beatPluck * 0.25, pill);
+  spSpring(spStrands[2], x0 + spanL * 0.32, 54, cx, dt, beatPluck, pill);
+  spSpring(spStrands[3], x0 + spanL * 0.52, 53, cx, dt, beatPluck * 0.8, pill);
+  spSpring(spStrands[4], x1 - spanR * 0.42, 50, cx, dt, beatPluck * 0.9, pill);
 
   const air = reducedMotion ? 0 : Math.sin(t * 0.0013) * 0.85;
   const vib = live && !reducedMotion ? bass * 2.2 : 0;
@@ -3174,10 +3194,11 @@ function drawSpider(t, dt, on, live) {
   spSilk(g, x1 - 14.0, 0, x1 - 13.2 + s1.x * 0.35 + spMx * 0.5, 4.4, x1 - 14.5, 8.5, priSoft, 0.78, 0.28, -1);
 
   // Resolve the live 3D spider-cradle junction first so bridle threads and dragline stay seamlessly fused
+  const stackRect = st.stackOpen ? stackEl.getBoundingClientRect() : null;
   const wantAx = st.stackOpen
-    ? Math.max(x1 + 8, cx + 220)
+    ? Math.max(x1 + 8, cx + (stackRect.width || 440) / 2)
     : x1 - clamp(W * 0.14, 12, 22) + s4.x * 0.45 + spMx * 1.1;
-  const wantAy = st.stackOpen ? 42 : 50.6 + vib * 0.55 + s4.y * 0.5;
+  const wantAy = st.stackOpen ? pillLocalY(pill.bottom - 2, pill) : 50.6 + vib * 0.55 + s4.y * 0.5;
   if (!spBug.ready) { spBug.ax = wantAx; spBug.ay = wantAy; spBug.ready = true; spBug.at = t + 4500; }
   const prevAx = spBug.ax;
   const ak = Math.min(1, dt * 14);
@@ -3231,13 +3252,14 @@ function drawSpider(t, dt, on, live) {
     spSilk(g, rxA, ryA, x1 + 0.6, 41.8, jx, jy, pri, 0.90, 0.36, glint);
   } else {
     // Taut 3D silk suspension rigging holding the opened glass stack cleanly underneath the island
-    const inH = Math.min(W * 0.43, 172), outH = 194;
+    const inH = Math.min(W * 0.43, 172), outH = (stackRect.width || 440) / 2 - 26;
+    const stackY = pillLocalY(stackRect.height ? stackRect.top : pill.bottom + 8, pill);
     for (const dir of [-1, 1]) {
       const a1 = cx + dir * inH, b1 = cx + dir * outH;
       const a2 = cx + dir * Math.max(24, inH - 28), b2 = cx + dir * (outH - 36);
-      spSilk(g, a2, 43.4, (a2 + b2) * 0.5 + spMx, 48.5, b2, 53, sec, 0.62, 0.22, -1);
-      spSilk(g, a1, 43.2, (a1 + b1) * 0.5 + dir * 2 + spMx * 1.2, 48.2, b1, 53.5, pri, 0.92, 0.34, 0.5);
-      spScallop(g, a1, 43.2, (a1 + b1) * 0.5, 48.2, (a2 + b2) * 0.5, 48.5, 0.22, secSoft, 0.52, 0.16);
+      spSilk(g, a2, 43.4, (a2 + b2) * 0.5 + spMx, (43.4 + stackY) / 2, b2, stackY + 1 / pill.scaleY, sec, 0.62, 0.22, -1);
+      spSilk(g, a1, 43.2, (a1 + b1) * 0.5 + dir * 2 + spMx * 1.2, (43.2 + stackY) / 2, b1, stackY + 1.5 / pill.scaleY, pri, 0.92, 0.34, 0.5);
+      spScallop(g, a1, 43.2, (a1 + b1) * 0.5, (43.2 + stackY) / 2, (a2 + b2) * 0.5, (43.4 + stackY) / 2, 0.22, secSoft, 0.52, 0.16);
     }
     // Graceful outrigger silk strand carries the spider just clear of the glass cards
     spSilk(g, x1 - 5.5, 36, (x1 + spBug.ax) * 0.5, 36.5, spBug.ax, spBug.ay, priSoft, 0.80, 0.30, -1);
@@ -3262,7 +3284,7 @@ function drawSpider(t, dt, on, live) {
     const curSy = spBug.ay + Math.cos(spBug.th) * spBug.len;
     const winW = window.innerWidth || FX_W;
     if (st.cx !== undefined) {
-      const mx = st.cx - winW * 0.5 + cx, my = st.cy;
+      const mx = st.cx - winW * 0.5 + cx, my = pillLocalY(st.cy, pill);
       const dx = curSx - mx, dy = curSy - my, d = Math.hypot(dx, dy);
       if (d < 56 && d > 1) {
         const f = 1 - d / 56;
@@ -3298,6 +3320,10 @@ function drawSpider(t, dt, on, live) {
   // ---- 4. Kinetic web-shoot formations when opening the pill or the stack
   const now = performance.now();
   drawPillWebShoot(g, now, cx, W);
+  g.restore();
+  // Stack dimensions are in window coordinates, not the scaled pill coordinates.
+  g.save();
+  g.globalAlpha = clamp((skyA - 0.45) / 0.5, 0, 1);
   drawStackWebShoot(g, now, cx, W);
   g.restore();
 }
@@ -3404,6 +3430,7 @@ function updateIronInput(t, dt) {
   const cx = FX_W / 2;
   const W = island.clientWidth || 98;
   const halfW = W * 0.5;
+  const pill = themePillGeometry();
   // The native cursor bridge reports movement, not a heartbeat: keep a stationary cursor active
   // until it moves out of range rather than extinguishing the eyes after a timeout.
   const fresh = imCurIn && imCurY > -85 && imCurY < 515;
@@ -3412,13 +3439,13 @@ function updateIronInput(t, dt) {
   let wantEye = 0, wantLx = 0, wantLy = 0;
   if (cur === 'idle' && !st.tucked && fresh) {
     const ex = Math.max(0, Math.abs(imCurX - cx) - halfW);
-    const ey = imCurY < 8 ? 8 - imCurY : imCurY > 44 ? imCurY - 44 : 0;
+    const ey = imCurY < pill.top ? pill.top - imCurY : imCurY > pill.bottom ? imCurY - pill.bottom : 0;
     const edgeD = Math.hypot(ex, ey);
     const nearR = 14, farR = 238;
     if (edgeD < farR) {
       const s = imSmooth(0, 1, 1 - (edgeD - nearR) / (farR - nearR));
       wantEye = s * (0.24 + 0.76 * s);
-      const dx = imCurX - cx, dy = imCurY - 25, cd = Math.hypot(dx, dy);
+      const dx = imCurX - cx, dy = imCurY - (pill.top + pill.height / 2), cd = Math.hypot(dx, dy);
       if (cd > 1) {
         const gk = imSmooth(0, 1, Math.min(1, cd / 95)) * (0.35 + 0.65 * s);
         wantLx = (dx / cd) * 1.55 * gk;
@@ -4516,6 +4543,7 @@ function drawIronMan(t, dt, on, live) {
 
   const cx = FX_W / 2, W = island.clientWidth || 98, halfW = W * 0.5;
   const now = performance.now();
+  const pill = themePillGeometry();
   const sec = reducedMotion ? 0 : t * 0.001;
   const audioPulse = live && st.react ? clamp(bass * 0.7 + energy * 0.4, 0, 1) : 0;
 
@@ -4523,13 +4551,16 @@ function drawIronMan(t, dt, on, live) {
   imStackMorph += ((st.stackOpen ? 1 : 0) - imStackMorph) * Math.min(1, (dt || 0.016) * 8);
 
   // 1. Run active bidirectional 7-stage open/close transitions
+  beginPillGeometry(g, pill);
   const openReady = drawIronPillTransition(g, now, cx, W, sec);
+  g.restore();
   drawIronStackTransition(g, now, cx);
 
   // Collapsed state shows ONLY the sculpted crimson/gold eye-bridge & proximity-powered mask eyes — clean perimeter
   const ea = imSmooth(0.18, 0.92, imExp) * skyA;
   if (ea < 0.015) return;
 
+  beginPillGeometry(g, pill);
   imFraming(g, cx, halfW, 26, ea * openReady, sec);
 
   // 2. Persistent 3D crimson/gold/silver shoulder clamps + articulated floating nano-chevron wing plates + holo scan arcs
@@ -4581,6 +4612,10 @@ function drawIronMan(t, dt, on, live) {
     }
   }
 
+  g.restore();
+  // Keep the reactor circular; move the complete assembly with the lower pill edge.
+  g.save();
+  g.translate(0, pill.bottom - 44);
   // 3. Sculpted ventral crimson/gold/silver emitter bridge + floating 3D volumetric holographic Arc Reactor
   // Smoothly shifts from prominent ventral showcase (y=67, r=15.8) when pill-only into the precision
   // architectural bay (y=57, r=10.8) between #island (y=44) and #stack (y=70) so it NEVER overlaps content!
@@ -4649,6 +4684,7 @@ function drawIronMan(t, dt, on, live) {
   }
   g.restore();
 
+  g.restore();
   // 4. Open #stack architectural coupling: 3D crimson/gold/silver dorsal struts + floating flank nano plates + scan arcs
   if (imStackMorph > 0.04 && st.stackOpen) {
     const r = stackEl.getBoundingClientRect();
@@ -4663,13 +4699,13 @@ function drawIronMan(t, dt, on, live) {
       g.globalAlpha = sa * 0.9;
       for (const s of [-1, 1]) {
         const ax = cx + s * 64, bx = cx + s * 84;
-        const bg = g.createLinearGradient(ax, 44, bx, sTop);
+        const bg = g.createLinearGradient(ax, pill.bottom, bx, sTop);
         bg.addColorStop(0, '#D41E24');
         bg.addColorStop(0.5, '#D8E1EE');
         bg.addColorStop(1, '#E8BE62');
         g.strokeStyle = bg;
         g.lineWidth = 2.0;
-        g.beginPath(); g.moveTo(ax, 44.2); g.lineTo(bx, sTop - 0.5); g.stroke();
+        g.beginPath(); g.moveTo(ax, pill.bottom + 0.2); g.lineTo(bx, sTop - 0.5); g.stroke();
 
         // Brushed silver-titanium knuckle pin at stack crown mount
         g.fillStyle = '#F2F6FC';
@@ -6890,7 +6926,8 @@ function feedThemeCursor(x, y) {
   }
   if (imOn) {
     const dx = Math.max(0, Math.abs(x - FX_W / 2) - (island.clientWidth || 98) / 2);
-    const dy = Math.max(0, 8 - y, y - 50);
+    const p = themePillGeometry();
+    const dy = Math.max(0, p.top - y, y - p.bottom);
     const near = Number.isFinite(x) && Number.isFinite(y) && y > -85 && y < 555 && (cur !== 'idle' || Math.hypot(dx, dy) < 340);
     const wasNear = imCurIn;
     imCurX = x; imCurY = y; imCurIn = near;

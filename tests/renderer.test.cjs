@@ -10,8 +10,8 @@ const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
 const source = fs.readFileSync(process.env.PEEKY_TEST_SOURCE || path.join(root, 'ui/app.js'), 'utf8');
 
-function setup(skin = 'jarvis', reduced = false) {
-  const errors = [], events = {}, calls = { fxClears: 0, skyClears: 0, viz: [] };
+function setup(skin = 'jarvis', reduced = false, iconSize = 'large') {
+  const errors = [], events = {}, calls = { fxClears: 0, skyClears: 0, viz: [], pillTransforms: [], webAnchors: [] };
   const vc = new VirtualConsole();
   vc.on('jsdomError', e => errors.push(e));
   const dom = new JSDOM(html, { url: 'https://peeky.test/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc });
@@ -28,6 +28,17 @@ function setup(skin = 'jarvis', reduced = false) {
   w.HTMLCanvasElement.prototype.getContext = function() {
     const el = this, ctx = canvasFor(el).getContext('2d');
     return new Proxy(ctx, { get(target, prop) {
+      if (prop === 'translate' && el.id === 'fx') return (x, y) => {
+        target.translate(x, y);
+        if (x === 0 && y === -8) {
+          const m = target.getTransform();
+          calls.pillTransforms.push({ scale: m.d / 2, top: (m.d * 8 + m.f) / 2, bottom: (m.d * 44 + m.f) / 2 });
+        }
+      };
+      if (prop === 'moveTo' && el.id === 'fx') return (x, y) => {
+        if (y === 43.5 || y === 49.5) { const m = target.getTransform(); calls.webAnchors.push({ y, physicalY: (m.d * y + m.f) / 2 }); }
+        return target.moveTo(x, y);
+      };
       if (prop === 'clearRect') return (...args) => { if (el.id === 'fx') calls.fxClears++; if (el.id === 'sky') calls.skyClears++; return target.clearRect(...args); };
       if (prop === 'createPattern') return (img, ...args) => target.createPattern(img instanceof w.HTMLCanvasElement ? canvasFor(img) : img, ...args);
       if (prop === 'drawImage') return (img, ...args) => target.drawImage(img instanceof w.HTMLCanvasElement ? canvasFor(img) : img, ...args);
@@ -41,12 +52,22 @@ function setup(skin = 'jarvis', reduced = false) {
     return 100;
   } });
   Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { get() { return this.offsetWidth; } });
+  Object.defineProperty(w.HTMLElement.prototype, 'offsetHeight', { get() {
+    if (this.id === 'island') return w.document.body.classList.contains('icons-lg') ? 42 : 36;
+    if (this.id === 'stack') return 220;
+    return 36;
+  } });
+  Object.defineProperty(w.HTMLElement.prototype, 'clientHeight', { get() { return this.offsetHeight; } });
+  Object.defineProperty(w.HTMLElement.prototype, 'offsetTop', { get() { return this.id === 'island' ? 8 : 0; } });
   w.HTMLElement.prototype.getBoundingClientRect = function() {
-    const width = this.offsetWidth, height = this.id === 'stack' ? 220 : 36, top = this.id === 'stack' ? 84 : 8, left = (780 - width) / 2;
+    const width = this.offsetWidth, height = this.offsetHeight;
+    const extra = w.document.body.classList.contains('icons-lg') ? 6 : 0;
+    const top = this.id === 'stack' ? (w.document.body.classList.contains('spider') ? 52 : 84) + extra : 8;
+    const left = (780 - width) / 2;
     return { width, height, top, left, right: left + width, bottom: top + height, x: left, y: top };
   };
   w.addEventListener('error', e => errors.push(e.error || e.message));
-  const settings = { newsSeen: (source.match(/const NEWS = ['\"]([^'\"]+)/) || [])[1], skin, face: 'eyes', visuals: true, musicReact: true, toured: true, dndHint: true, autoHide: true };
+  const settings = { newsSeen: (source.match(/const NEWS = ['\"]([^'\"]+)/) || [])[1], skin, iconSize, face: 'eyes', visuals: true, musicReact: true, toured: true, dndHint: true, autoHide: true };
   const on = name => cb => { (events[name] ||= []).push(cb); };
   const noop = () => {};
   const qazi = new Proxy({
@@ -178,4 +199,26 @@ test('settings exposes both custom themes without dropping upstream controls', a
     assert.ok(cards.some(c => c.dataset.id === 'snow'), 'upstream themes remain available');
     assert.deepEqual(t.errors, []);
   } finally { t.close(); }
+});
+
+test('custom effects follow normal and large pill heights, including live size changes', async () => {
+  for (const skin of ['spider', 'jarvis']) {
+    const t = setup(skin, false, 'normal');
+    try {
+      await settled(t);
+      assert.ok(t.calls.pillTransforms.some(p => Math.abs(p.top - 8) < 1e-6 && Math.abs(p.bottom - 44) < 1e-6), `${skin}: normal pill edges`);
+      t.calls.pillTransforms.length = 0;
+      t.emit('onSettings', { skin, iconSize: 'large', face: 'eyes', toured: true, dndHint: true });
+      await t.clock.tickAsync(800);
+      assert.ok(t.calls.pillTransforms.some(p => Math.abs(p.top - 8) < 1e-6 && Math.abs(p.bottom - 50) < 1e-4), `${skin}: large pill edges`);
+      if (skin === 'spider') {
+        t.calls.webAnchors.length = 0;
+        t.w.__qazi.st.holdUntil = t.w.Date.now() + 10000;
+        t.w.__qazi.setStack(true, 'settings');
+        await t.clock.tickAsync(250);
+        assert.ok(t.calls.webAnchors.some(a => a.y === 49.5 && Math.abs(a.physicalY - 49.5) < 1e-6), 'stack silk starts at the large pill bottom without double-scaling');
+      }
+      assert.deepEqual(t.errors, []);
+    } finally { t.close(); }
+  }
 });
