@@ -11,7 +11,7 @@ const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8').replace(/
 const source = fs.readFileSync(process.env.PEEKY_TEST_SOURCE || path.join(root, 'ui/app.js'), 'utf8');
 
 function setup(skin = 'jarvis', reduced = false, iconSize = 'large') {
-  const errors = [], events = {}, calls = { fxClears: 0, skyClears: 0, viz: [], pillTransforms: [], webAnchors: [] };
+  const errors = [], events = {}, calls = { fxClears: 0, skyClears: 0, viz: [], interactive: [], pillTransforms: [], webAnchors: [] };
   const vc = new VirtualConsole();
   vc.on('jsdomError', e => errors.push(e));
   const dom = new JSDOM(html, { url: 'https://peeky.test/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc });
@@ -72,7 +72,7 @@ function setup(skin = 'jarvis', reduced = false, iconSize = 'large') {
   const noop = () => {};
   const qazi = new Proxy({
     getSettings: async () => settings, powerStatus: async () => ({}), pinsCount: async () => 0, speedo: async () => ({ok: false}), setTyping: async () => ({}), shelfGet: async () => [], notesGet: async () => [], clipsGet: async () => [], vaultList: async () => ({ items: [] }),
-    setViz: value => calls.viz.push(value),
+    setViz: value => calls.viz.push(value), setInteractive: value => calls.interactive.push(value),
   }, { get(target, name) { return name in target ? target[name] : name.startsWith('on') ? on(name) : noop; } });
   w.qazi = qazi;
   w.eval(fs.readFileSync(path.join(root, 'ui/core.js'), 'utf8'));
@@ -218,6 +218,43 @@ test('custom effects follow normal and large pill heights, including live size c
         await t.clock.tickAsync(250);
         assert.ok(t.calls.webAnchors.some(a => a.y === 49.5 && Math.abs(a.physicalY - 49.5) < 1e-6), 'stack silk starts at the large pill bottom without double-scaling');
       }
+      assert.deepEqual(t.errors, []);
+    } finally { t.close(); }
+  }
+});
+
+test('themed settings panels keep their full height and the bottom remains interactive', async () => {
+  for (const skin of ['spider', 'jarvis']) {
+    const t = setup(skin, false, 'large');
+    try {
+      await settled(t);
+      // jsdom computes CSS but has no layout engine. Model the stack's layout
+      // from the computed max-height so that a reintroduced cap breaks hit testing.
+      const style = t.w.document.createElement('style');
+      style.textContent = fs.readFileSync(path.join(root, 'ui/style.css'), 'utf8');
+      t.w.document.head.appendChild(style);
+      const stack = t.w.document.querySelector('#stack');
+      const list = t.w.document.querySelector('#stack-list');
+      Object.defineProperty(stack, 'offsetHeight', { configurable: true, get() {
+        const limit = parseFloat(t.w.getComputedStyle(list).maxHeight);
+        return 16 + (Number.isFinite(limit) ? Math.min(358, limit) : 358);
+      } });
+      t.w.__qazi.st.holdUntil = t.w.Date.now() + 3000;
+      t.w.__qazi.setStack(true, 'settings');
+      assert.ok(list.classList.contains('panel'));
+      assert.equal(t.w.getComputedStyle(list).maxHeight, 'none', `${skin}: full-height settings panel`);
+      const rect = stack.getBoundingClientRect();
+      assert.ok(rect.bottom <= 470, `${skin}: settings fit inside the native window`);
+      t.w.__qazi.st.holdUntil = 0;
+      t.emit('onCursor', { x: (rect.left + rect.right) / 2, y: rect.bottom - 20 });
+      assert.equal(t.w.__qazi.st.hover, true, `${skin}: pointer at bottom is inside the panel`);
+      assert.equal(t.calls.interactive.at(-1), true, `${skin}: native window accepts clicks`);
+      await t.clock.tickAsync(2000);
+      assert.equal(t.w.__qazi.st.stackOpen, true, `${skin}: panel stays open while pointer is still inside`);
+      t.emit('onCursor', { x: 10, y: 400 });
+      await t.clock.tickAsync(1500);
+      assert.equal(t.w.__qazi.st.stackOpen, false, `${skin}: auto-close still works outside`);
+      assert.equal(t.calls.interactive.at(-1), false);
       assert.deepEqual(t.errors, []);
     } finally { t.close(); }
   }
