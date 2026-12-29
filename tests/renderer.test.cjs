@@ -42,18 +42,19 @@ function setup(skin = 'jarvis', reduced = false) {
   } });
   Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { get() { return this.offsetWidth; } });
   w.HTMLElement.prototype.getBoundingClientRect = function() {
-    const width = this.offsetWidth, height = this.id === 'stack' ? 220 : 36, top = this.id === 'stack' ? 84 : 8, left = (700 - width) / 2;
+    const width = this.offsetWidth, height = this.id === 'stack' ? 220 : 36, top = this.id === 'stack' ? 84 : 8, left = (780 - width) / 2;
     return { width, height, top, left, right: left + width, bottom: top + height, x: left, y: top };
   };
   w.addEventListener('error', e => errors.push(e.error || e.message));
-  const settings = { skin, face: 'eyes', visuals: true, musicReact: true, toured: true, dndHint: true, autoHide: true };
+  const settings = { newsSeen: (source.match(/const NEWS = ['\"]([^'\"]+)/) || [])[1], skin, face: 'eyes', visuals: true, musicReact: true, toured: true, dndHint: true, autoHide: true };
   const on = name => cb => { (events[name] ||= []).push(cb); };
   const noop = () => {};
   const qazi = new Proxy({
-    getSettings: async () => settings, speedo: async () => ({ok: false}), setTyping: async () => ({}), shelfGet: async () => [], notesGet: async () => [], clipsGet: async () => [], vaultList: async () => ({ items: [] }),
+    getSettings: async () => settings, powerStatus: async () => ({}), pinsCount: async () => 0, speedo: async () => ({ok: false}), setTyping: async () => ({}), shelfGet: async () => [], notesGet: async () => [], clipsGet: async () => [], vaultList: async () => ({ items: [] }),
     setViz: value => calls.viz.push(value),
   }, { get(target, name) { return name in target ? target[name] : name.startsWith('on') ? on(name) : noop; } });
   w.qazi = qazi;
+  w.eval(fs.readFileSync(path.join(root, 'ui/core.js'), 'utf8'));
   w.eval(source);
   return { w, clock, calls, errors, emit(name, payload) { for (const cb of events[name] || []) cb(payload); }, close() { clock.uninstall(); dom.window.close(); } };
 }
@@ -72,7 +73,7 @@ test('Iron Man sleeps at rest, responds to native cursor, and sleeps again', asy
     t.emit('onCursor', { x: 0, y: 480 });
     await t.clock.tickAsync(300);
     assert.equal(t.calls.fxClears, fx, 'far-away mouse movement must not wake the visor');
-    t.emit('onCursor', { x: 350, y: 70 });
+    t.emit('onCursor', { x: 390, y: 70 });
     await t.clock.tickAsync(2500);
     assert.ok(Number(t.w.document.body.style.getPropertyValue('--im-eye')) > 0.5);
     fx = t.calls.fxClears;
@@ -101,7 +102,7 @@ test('view changes, stack, skin switches and high DPI wake the renderer', async 
     t.emit('onSettings', { skin: 'spider', face: 'eyes', toured: true, dndHint: true }); await settled(t);
     assert.equal(t.w.document.querySelector('#fx').height, 720);
     t.emit('onSettings', { skin: 'black', face: 'eyes', toured: true, dndHint: true }); await settled(t);
-    assert.equal(t.w.document.querySelector('#fx').height, 110);
+    assert.equal(t.w.document.querySelector('#fx').height, 240);
     const before = t.calls.skyClears; await t.clock.tickAsync(2000); assert.equal(t.calls.skyClears, before);
     assert.deepEqual(t.errors, []);
   } finally { t.close(); }
@@ -157,6 +158,24 @@ test('timer completion and notification still wake a sleeping renderer', async (
     assert.equal(timer.done, true);
     assert.equal(t.w.document.querySelector('[data-view="notif"]').classList.contains('on'), true);
     assert.ok(t.calls.fxClears > 0);
+    assert.deepEqual(t.errors, []);
+  } finally { t.close(); }
+});
+
+test('settings exposes both custom themes without dropping upstream controls', async () => {
+  const t = setup('black');
+  try {
+    await settled(t);
+    t.w.__qazi.st.holdUntil = t.w.Date.now() + 10000;
+    t.w.__qazi.setStack(true, 'settings');
+    const look = [...t.w.document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Look');
+    assert.ok(look, 'Look settings is present');
+    look.click();
+    await t.clock.tickAsync(100);
+    const cards = [...t.w.document.querySelectorAll('.lk-card[data-kind="skin"]')];
+    assert.ok(cards.some(c => c.dataset.id === 'spider' && c.textContent.includes('Spider-Man')));
+    assert.ok(cards.some(c => c.dataset.id === 'jarvis' && c.textContent.includes('Iron Man')));
+    assert.ok(cards.some(c => c.dataset.id === 'snow'), 'upstream themes remain available');
     assert.deepEqual(t.errors, []);
   } finally { t.close(); }
 });

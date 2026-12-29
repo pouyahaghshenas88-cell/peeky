@@ -7,19 +7,20 @@
 </head>
 <body>
 <div id="glow"></div>
-<svg width="0" height="0" style="position:absolute"><filter id="goo-f"><feGaussianBlur in="SourceGraphic" stdDeviation="3.2"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/></filter></svg>
-<canvas id="goo" width="700" height="96"></canvas>
-<canvas id="fx" width="700" height="110"></canvas>
+<svg width="0" height="0" style="position:absolute"><filter id="goo-f"><feGaussianBlur in="SourceGraphic" stdDeviation="3.2"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/></filter><filter id="drip-f" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur in="SourceGraphic" stdDeviation="6"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10"/></filter></svg>
+<canvas id="goo" width="780" height="106"></canvas>
+<canvas id="fx" width="780" height="120"></canvas>
 
 <div id="island">
-  <canvas id="sky"></canvas>
+  <i id="edge"></i>
+  <div id="plate"><canvas id="sky"></canvas></div>
 
-  <!-- idle: just the time (or a running countdown) -->
+  <!-- idle: just the time (or a running countdown / shutdown timer) -->
   <div class="view on" data-view="idle">
-    <span id="i-face"><i></i><i></i></span><span id="i-time">--:--</span><span id="i-shelf"></span>
+    <span id="i-face" class="face" data-style="classic"><i></i><i></i></span><span id="i-time">--:--</span><span id="i-quiet"></span><span id="i-mic" title="Microphone is off: click to turn it on"></span><span id="i-power" title="Scheduled power action — click to manage"></span><span id="i-shelf"></span>
   </div>
 
-  <!-- hover on idle: a one-line tray -->
+  <!-- hover on idle: a one-line customizable tray -->
   <div class="view" data-view="tools">
     <span id="t-time" class="strong">--:--</span>
     <span id="t-date" class="dim" title="Click to switch calendar"></span>
@@ -27,17 +28,11 @@
     <span id="t-net" class="tag"></span>
     <span class="sep"></span>
     <button class="ib hidden" id="t-track" data-icon="note" title="Back to now playing"></button>
-    <button class="ib" id="t-play" data-icon="play" title="Play / Pause"></button>
-    <button class="ib" data-act="screenshot" data-icon="shot" title="Screenshot"></button>
-    <button class="ib" data-act="ocr" data-icon="scan" title="Grab text from the screen: drag a box around it (Ctrl+Alt+T)"></button>
-    <button class="ib" data-act="clips" id="t-clips" data-icon="clipboard" title="Clipboard history"></button>
-    <button class="ib" data-act="notes" id="t-notes" data-icon="jot" title="Quick note (Ctrl+Alt+N)"></button>
-    <button class="ib" data-act="vault" id="t-vault" data-icon="key" title="Passwords"></button>
+    <button class="ib hidden" id="t-play" data-icon="play" title="Play / Pause"></button>
     <button class="ib hidden" data-act="speedo" id="t-speedo" data-icon="shield" title="Speedo VPN"></button>
-    <button class="ib" data-act="timer" data-icon="timer" title="Timer"></button>
+    <button class="ib hidden" data-act="mic" id="t-mic" data-icon="mic"></button>
     <button class="ib hidden" data-act="shelf" id="t-shelf" data-icon="tray" draggable="true" title="File shelf — click to see the files, drag this button to take them all"></button>
-    <button class="ib" data-act="inbox" id="t-inbox" data-icon="bell" title="Notifications"></button>
-    <button class="ib" data-act="settings" id="t-gear" data-icon="gear" title="Settings"></button>
+    <div id="t-bar"></div>
   </div>
 
   <!-- now playing -->
@@ -55,12 +50,23 @@
     <button class="ib small" id="b-more" data-icon="more" title="Main menu (stays until you switch back to the track)"></button>
   </div>
 
+  <!-- the small player (a setting): cover and waves while music plays; hover for the controls -->
+  <div class="view" data-view="mini">
+    <div id="mini-art"></div>
+    <canvas id="mini-bars" width="60" height="40"></canvas>
+    <span id="mini-timer"></span>
+  </div>
+
   <!-- incoming notification (same line, replaces whatever is showing) -->
   <div class="view" data-view="notif">
+    <span id="n-eyes" class="face" data-style="classic"><i></i><i></i></span>
     <div id="n-icon"></div>
     <span id="n-app" class="dim"></span>
     <span id="n-title" class="strong" dir="auto"></span>
+    <span id="n-more" class="hidden" title="More from the same chat"></span>
     <span id="n-body" class="mqbox" dir="auto"><span class="mq"></span></span>
+    <button id="n-otp" class="otp-btn hidden" title="Copy verification code"></button>
+    <button id="n-reply" class="ib small hidden" data-icon="reply" title="Reply"></button>
   </div>
 
   <!-- short status line: copied text, charger, Bluetooth device, files held -->
@@ -80,7 +86,20 @@
   <div class="view" data-view="held">
     <div id="hd-files"></div>
     <button id="hd-more" class="dim" title="Show all the files"></button>
-    <button class="ib small" id="hd-menu" data-icon="more" title="Menu"></button>
+    <button class="ib small" id="hd-do" data-icon="wand" title="Make smaller, convert, PDF, zip…"></button>
+    <button class="ib small" id="hd-menu" data-icon="more" title="Put the files away and show the menu (the shelf button brings them back)"></button>
+  </div>
+
+  <!-- the screen recorder: its switches before the start, then a red dot and the time; the pointer brings the buttons -->
+  <div class="view" data-view="rec">
+    <i id="rc-dot"></i>
+    <span id="rc-label"></span>
+    <button class="ib small" id="rc-dir" data-icon="folder"></button>
+    <button class="ib small" id="rc-mic" data-icon="mic"></button>
+    <button class="ib small" id="rc-snd" data-icon="volume"></button>
+    <button class="ib small" id="rc-pause" data-icon="pause"></button>
+    <button class="ib" id="rc-go"><i></i></button>
+    <button class="ib small" id="rc-x" data-icon="close"></button>
   </div>
 
   <!-- volume HUD -->
@@ -132,6 +151,10 @@
 <!-- a notification that arrives while the pill is being used waits here, beside it -->
 <div id="side"><div class="ic"></div><span dir="auto"></span></div>
 
+<!-- a notification as a drop: the liquid that falls, then the card it becomes -->
+<div id="drip-goo"><i class="dg-pill"></i><i class="dg-card"></i></div>
+<div id="drip"><span class="ic"><span></span><i></i></span><div class="tx"><div class="hd"><b dir="auto"></b><span class="who"></span></div><p></p><div class="acts"></div></div></div>
+
 <!-- the stack: small pills that drop under the island (notifications, or the files on the shelf) -->
 <div id="stack">
   <div id="stack-head"></div>
@@ -139,7 +162,15 @@
   <button id="stack-clear">Clear all</button>
 </div>
 
+<!-- floating drop targets while dragging icons directly on the top pill -->
+<div id="pill-dock"></div>
+
+<!-- custom right-click context menu (works across the entire pill and panels) -->
+<div id="ctx-menu" role="menu"></div>
+<div id="ctx-sub" role="menu"></div>
+
 <script src="bridge.js"></script>
+<script src="core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
