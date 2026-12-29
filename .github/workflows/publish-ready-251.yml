@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   publish:
-    if: github.event.head_commit.message == 'Publish existing 2.5.1 artifacts'
+    if: github.ref == 'refs/heads/arena/6adcc781-peeky'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
