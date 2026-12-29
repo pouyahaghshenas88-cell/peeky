@@ -91,6 +91,11 @@ fn png_format() -> u32 {
     unsafe { RegisterClipboardFormatW(w!("PNG")) }
 }
 
+/// The newest piece of text in the history (what "the computer's clipboard" means to a phone).
+pub fn latest_text() -> Option<String> {
+    let s = STATE.lock().unwrap();
+    s.clips.iter().filter_map(|c| match &c.body { Body::Text(t) => Some((c.at, t.clone())), _ => None }).max_by_key(|x| x.0).map(|x| x.1)
+}
 pub fn write_text(text: &str) -> bool {
     QUIET_UNTIL.store(sys::now_ms() + 1500, SeqCst);
     let Some(_c) = Clipboard::open() else { return false };
@@ -123,6 +128,54 @@ pub fn clear_if_unchanged(seq: u32) {
         }
     }
 }
+// ---- borrowing the clipboard for a moment (see layout.rs): everything on it is kept and put back
+pub fn keep() -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    let Some(_c) = Clipboard::open() else { return out };
+    unsafe {
+        let skip = [RegisterClipboardFormatW(w!("DataObject")), RegisterClipboardFormatW(w!("Ole Private Data"))];
+        let mut fmt = EnumClipboardFormats(0);
+        while fmt != 0 {
+            // bitmaps, palettes and metafiles are handles, not memory; Windows rebuilds them from the formats kept here
+            let handle = matches!(fmt, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF);
+            if !handle && !skip.contains(&fmt) {
+                if let Some(b) = get_bytes(fmt) {
+                    out.push((fmt, b));
+                }
+            }
+            fmt = EnumClipboardFormats(fmt);
+        }
+    }
+    out
+}
+pub fn give_back(kept: Vec<(u32, Vec<u8>)>) {
+    QUIET_UNTIL.store(sys::now_ms() + 1500, SeqCst);
+    let Some(_c) = Clipboard::open() else { return };
+    unsafe {
+        let _ = EmptyClipboard();
+        for (fmt, b) in kept {
+            set_bytes(fmt, &b);
+        }
+    }
+}
+/// Empties the clipboard and returns its number, so that the next copy can be noticed.
+pub fn blank() -> Option<u32> {
+    QUIET_UNTIL.store(sys::now_ms() + 2500, SeqCst);
+    {
+        let _c = Clipboard::open()?;
+        unsafe {
+            let _ = EmptyClipboard();
+        }
+    }
+    Some(sequence())
+}
+pub fn read_text() -> Option<String> {
+    let _c = Clipboard::open()?;
+    if !has(CF_UNICODETEXT) {
+        return None;
+    }
+    unsafe { get_bytes(CF_UNICODETEXT) }.map(|b| sys::from_wide(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()))
+}
 pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
@@ -152,6 +205,48 @@ fn write_image(png: &[u8]) -> bool {
         set_bytes(png_format(), png);
         ok
     }
+}
+
+pub fn write_image_png(png: &[u8]) -> bool {
+    write_image(png)
+}
+
+fn png_to_bgra(png: &[u8]) -> Option<(Vec<u8>, i32, i32)> {
+    let img = image::load_from_memory(png).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 || (w as u64) * (h as u64) > 40_000_000 {
+        return None;
+    }
+    let mut bgra = img.into_raw();
+    for p in bgra.chunks_exact_mut(4) {
+        p.swap(0, 2);
+        p[3] = 255;
+    }
+    Some((bgra, w as i32, h as i32))
+}
+
+/// Reads whatever image is currently on the Windows clipboard as top-down BGRA pixels.
+pub fn read_image_bgra() -> Option<(Vec<u8>, i32, i32)> {
+    let _c = Clipboard::open()?;
+    if !has(png_format()) && !has(CF_DIB) {
+        return None;
+    }
+    match read_image()? {
+        Body::Image { png, .. } => png_to_bgra(&png),
+        _ => None,
+    }
+}
+
+/// Returns a stored clipboard-history image as top-down BGRA pixels (for pinning or OCR).
+pub fn image_bgra_by_id(id: u64) -> Option<(Vec<u8>, i32, i32)> {
+    let png = {
+        let st = STATE.lock().unwrap();
+        st.clips.iter().find_map(|c| match &c.body {
+            Body::Image { png, .. } if c.id == id => Some(png.clone()),
+            _ => None,
+        })
+    }?;
+    png_to_bgra(&png)
 }
 
 // ---------------------------------------------------------------- reading what was copied

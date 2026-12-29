@@ -1,19 +1,46 @@
-// Island — a tiny dynamic island for Windows. Rust backend; the pill itself is a transparent WebView2 page.
-#![windows_subsystem = "windows"]
+// Island — a tiny dynamic island for Windows, macOS, and Linux. Rust backend; the pill itself is a transparent WebView page.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#![recursion_limit = "256"] // the list of settings is one long json!
 
+#[cfg_attr(not(windows), path = "unix/audio.rs")]
 mod audio;
+mod beam;
+#[cfg_attr(not(windows), path = "unix/clip.rs")]
 mod clip;
+mod files;
+#[cfg_attr(not(windows), path = "unix/hit.rs")]
 mod hit;
+#[cfg_attr(not(windows), path = "unix/media.rs")]
 mod media;
+#[cfg(windows)]
+mod layout;
+#[cfg_attr(not(windows), path = "unix/mon.rs")]
+mod mon;
+#[cfg_attr(not(windows), path = "unix/net.rs")]
 mod net;
+#[cfg_attr(not(windows), path = "unix/ocr.rs")]
 mod ocr;
+#[cfg_attr(not(windows), path = "unix/notif.rs")]
 mod notif;
+#[cfg_attr(not(windows), path = "unix/pin.rs")]
+mod pin;
+#[cfg(windows)]
+mod pkg;
+#[cfg_attr(not(windows), path = "unix/poll.rs")]
 mod poll;
+mod power;
+mod qr;
+#[cfg(windows)]
+mod rec;
 mod settings;
+#[cfg_attr(not(windows), path = "unix/shelf.rs")]
 mod shelf;
+#[cfg_attr(not(windows), path = "unix/speedo.rs")]
 mod speedo;
 mod store;
+#[cfg_attr(not(windows), path = "unix/sys.rs")]
 mod sys;
+#[cfg_attr(not(windows), path = "unix/update.rs")]
 mod update;
 
 use std::io::Write;
@@ -23,7 +50,9 @@ use std::sync::atomic::Ordering::SeqCst;
 use serde_json::Value;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
 
 use poll::Cmd;
@@ -89,6 +118,85 @@ fn notif_dismiss(id: String) {
 #[tauri::command]
 fn notif_clear() {
     poll::send(Cmd::ClearAll)
+}
+
+/// Types an answer into the app that sent a notification. False = it did not take it.
+#[tauri::command(async)]
+fn notif_reply(id: String, aumid: String, text: String) -> bool {
+    let text: String = text.trim().chars().take(4000).collect();
+    #[cfg(windows)]
+    return !text.is_empty() && notif::reply(&id, &aumid, &text);
+    #[cfg(not(windows))]
+    {
+        let _ = (id, aumid, text);
+        false
+    }
+}
+/// Switches the microphone off or on for every program. Returns whether it is off now (null = there is none).
+#[tauri::command(async)]
+fn mic_set(mute: bool) -> Option<bool> {
+    #[cfg(windows)]
+    sys::com_init();
+    #[cfg(not(windows))]
+    audio::mic_by_us(mute);
+    let now = audio::set_mic(mute);
+    sys::helper(serde_json::json!({ "t": "mic", "has": now.is_some(), "mute": now == Some(true) }));
+    now
+}
+/// The same keys on the other installed keyboard: "sghl" → «سلام». Empty when there is nothing to change.
+#[tauri::command]
+fn layout_convert(text: String) -> String {
+    #[cfg(windows)]
+    return layout::convert(&text).map(|r| r.0).unwrap_or_default();
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        String::new()
+    }
+}
+/// The screen recorder: "start" (get ready), "go", "stop", "pause", "resume", "sound" (the two switches changed while it runs),
+/// "listen" / "hush" (show how loud the two are before anything is recorded), or "ready" (its card was opened).
+#[tauri::command(async)]
+fn rec(cmd: String, sound: bool, mic: bool) -> bool {
+    #[cfg(windows)]
+    match cmd.as_str() {
+        "start" => return rec::start(sound, mic),
+        "go" => rec::go(),
+        "stop" => rec::stop(),
+        "pause" => rec::pause(true),
+        "resume" => rec::pause(false),
+        "sound" => rec::set_sound(sound, mic),
+        "listen" => {
+            rec::set_sound(sound, mic);
+            rec::listen(true)
+        }
+        "hush" => rec::listen(false),
+        "ready" => pkg::ask_borderless(),
+        _ => return false,
+    }
+    #[cfg(not(windows))]
+    let _ = (&cmd, sound, mic);
+    cfg!(windows)
+}
+/// The outputs and microphones the recorder can use: { sound: [{ id, name, usual }], mic: [...] }.
+#[tauri::command(async)]
+fn rec_devices() -> Value {
+    #[cfg(windows)]
+    return rec::devices();
+    #[cfg(not(windows))]
+    Value::Null
+}
+/// The folder of the recordings: "open", "pick" another one, or show the "last" video in it.
+#[tauri::command(async)]
+fn rec_place(what: String) {
+    #[cfg(windows)]
+    rec::place(&what);
+    #[cfg(not(windows))]
+    let _ = what;
+}
+#[tauri::command(async)]
+fn files_do(action: String, paths: Vec<String>, kb: u32) -> Value {
+    files::run(&action, paths, kb)
 }
 
 // ---------------------------------------------------------------- commands: clipboard
@@ -190,11 +298,88 @@ fn settings_set(key: String, value: Value) {
 #[tauri::command]
 fn action(name: String) {
     match name.as_str() {
-        "screenshot" => sys::shell_open("ms-screenclip:", None),
-        "dnd" => sys::shell_open("ms-settings:notifications", None),
+        "screenshot" => {
+            #[cfg(windows)]
+            sys::shell_open("ms-screenclip:", None);
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("screencapture").args(["-ic"]).spawn();
+            }
+            #[cfg(all(not(windows), not(target_os = "macos")))]
+            {
+                ocr::take_screenshot_to_clipboard();
+            }
+        }
+        "dnd" => {
+            #[cfg(windows)]
+            sys::shell_open("ms-settings:notifications", None);
+            #[cfg(target_os = "macos")]
+            sys::shell_open("x-apple.systempreferences:com.apple.Notifications-Settings.extension", None);
+            #[cfg(all(not(windows), not(target_os = "macos")))]
+            {
+                let _ = std::process::Command::new("gnome-control-center").arg("notifications").spawn();
+            }
+        }
+        #[cfg(windows)]
+        "layout" => layout::fix(),
+        #[cfg(windows)]
+        "micprivacy" => sys::shell_open("ms-settings:privacy-microphone", None),
+        #[cfg(windows)]
+        "notifprivacy" => sys::shell_open("ms-settings:privacy-notifications", None),
+        #[cfg(windows)]
+        "storeupdates" => sys::shell_open("ms-windows-store://downloadsandupdates", None),
         "ocr" => ocr::start(),
+        "pin" => pin::start(),
+        "qr" => qr::start(),
         _ => {}
     }
+}
+
+#[tauri::command]
+fn pin_clip() -> bool {
+    pin::pin_clipboard()
+}
+#[tauri::command]
+fn pin_clip_id(id: u64) -> bool {
+    let Some((bgra, w, h)) = clip::image_bgra_by_id(id) else { return false };
+    pin::spawn_pin(bgra, w, h, None);
+    true
+}
+#[tauri::command]
+fn ocr_clip_id(id: u64) -> bool {
+    let Some((bgra, w, h)) = clip::image_bgra_by_id(id) else { return false };
+    ocr::run_on_bgra(bgra, w, h);
+    true
+}
+#[tauri::command]
+fn qr_clip_id(id: u64) -> bool {
+    let Some((bgra, w, h)) = clip::image_bgra_by_id(id) else { return false };
+    std::thread::spawn(move || qr::scan_bgra(&bgra, w, h));
+    true
+}
+#[tauri::command]
+fn pins_close_all() -> usize {
+    pin::close_all()
+}
+#[tauri::command]
+fn pins_count() -> usize {
+    pin::count()
+}
+#[tauri::command]
+fn power_schedule(action: String, seconds: u64) -> Value {
+    power::schedule(&action, seconds)
+}
+#[tauri::command]
+fn power_cancel() -> Value {
+    power::cancel()
+}
+#[tauri::command]
+fn power_status() -> Value {
+    power::status()
+}
+#[tauri::command]
+fn power_now(action: String) -> bool {
+    power::now(&action)
 }
 
 /// Opens a copied link in the default browser. Web addresses only: nothing else is ever handed to the shell.
@@ -263,8 +448,8 @@ fn vault_save(site: String, user: String, pass: String) -> u64 {
     id
 }
 #[tauri::command]
-fn vault_edit(id: u64, site: String, user: String) -> bool {
-    let ok = store::vault_edit(id, &site, &user);
+fn vault_edit(id: u64, site: String, user: String, pass: Option<String>) -> bool {
+    let ok = store::vault_edit(id, &site, &user, pass.as_deref());
     if ok {
         remember_user(&user);
     }
@@ -274,6 +459,27 @@ fn remember_user(user: &str) {
     if !user.trim().is_empty() {
         settings::put("lastUser", user.trim().into());
         settings::broadcast();
+    }
+}
+#[tauri::command]
+fn set_mon(on: bool) {
+    mon::ON.store(on, SeqCst)
+}
+#[tauri::command(async)]
+fn beam_start() -> Value {
+    beam::start()
+}
+#[tauri::command(async)]
+fn beam_pick_dir() -> String {
+    beam::choose_dir()
+}
+#[tauri::command]
+fn beam_stop(force: bool) -> bool {
+    if force {
+        beam::stop();
+        false
+    } else {
+        beam::release()
     }
 }
 #[tauri::command]
@@ -329,7 +535,8 @@ fn tray_rgba() -> Vec<u8> {
 }
 fn create_tray(app: &tauri::App) -> tauri::Result<()> {
     let title = MenuItemBuilder::with_id("title", format!("{} {}", sys::APP_NAME, env!("CARGO_PKG_VERSION"))).enabled(false).build(app)?;
-    let auto = CheckMenuItemBuilder::with_id("autostart", "Start with Windows").checked(settings::autostart_on()).build(app)?;
+    let auto_lbl = if cfg!(windows) { "Start with Windows" } else { "Start at login" };
+    let auto = CheckMenuItemBuilder::with_id("autostart", auto_lbl).checked(settings::autostart_on()).build(app)?;
     let menu = MenuBuilder::new(app).item(&title).separator().text("settings", "Settings…").item(&auto).text("restart", "Restart").separator().text("quit", "Quit").build()?;
     TrayIconBuilder::with_id("main")
         .icon(tauri::image::Image::new_owned(tray_rgba(), 32, 32))
@@ -342,10 +549,22 @@ fn create_tray(app: &tauri::App) -> tauri::Result<()> {
                 let on = auto.is_checked().unwrap_or(false);
                 settings::put("autoStart", on.into());
                 settings::set_autostart(on);
+                let _ = auto.set_checked(settings::autostart_on()); // Windows may keep it off
                 settings::broadcast();
             }
-            "restart" => app.restart(),
-            "quit" => app.exit(0),
+            "restart" => {
+                #[cfg(windows)]
+                rec::finish();
+                app.restart()
+            }
+            "quit" => {
+                #[cfg(windows)]
+                rec::finish();
+                #[cfg(windows)]
+                sys::com_init();
+                audio::release_mic();
+                app.exit(0)
+            }
             _ => {}
         })
         .build(app)?;
@@ -386,10 +605,15 @@ fn main() {
             clips_get, clip_copy, clip_pin, clip_remove, clips_clear, copy_text,
             shelf_get, shelf_add, shelf_add_data, shelf_add_url, shelf_remove, shelf_clear, shelf_reveal, shelf_drag, open_download,
             settings_get, settings_set, action, open_url, ocr_done, speedo_cmd, update_check, update_install,
+            pin_clip, pin_clip_id, ocr_clip_id, qr_clip_id, pins_close_all, pins_count,
+            power_schedule, power_cancel, power_status, power_now,
+            notif_reply, mic_set, layout_convert, files_do, rec, rec_devices, rec_place,
             notes_get, note_save, note_pin, note_fired, note_remove,
-            vault_list, vault_generate, vault_save, vault_edit, fg_context, vault_copy, copy_secret, vault_reveal, vault_remove, debug_out
+            vault_list, vault_generate, vault_save, vault_edit, fg_context, set_mon, beam_start, beam_stop, beam_pick_dir, vault_copy, copy_secret, vault_reveal, vault_remove, debug_out
         ])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let _ = sys::APP.set(app.handle().clone());
             let mut wb = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
                 .title(sys::APP_NAME)
@@ -405,21 +629,40 @@ fn main() {
                 .skip_taskbar(true)
                 .focused(false)
                 .visible(false)
-                .disable_drag_drop_handler()
+                .disable_drag_drop_handler();
+            #[cfg(windows)]
+            {
                 // the pill animates and keeps time even when Windows thinks nobody is looking at it
-                .additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required");
+                wb = wb.additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required");
+            }
+            #[cfg(windows)]
+            if let Some(d) = pkg::folder() {
+                wb = wb.data_directory(d.join("WebView"));
+            }
             if let Some(d) = &debug {
                 wb = wb.data_directory(d.join("webview"));
             }
             let win = wb.build()?;
-            sys::set_hwnd(HWND(win.hwnd()?.0));
-            hit::set_interactive(false);
-            hit::start();
-            unsafe {
-                let _ = ShowWindow(sys::hwnd(), SW_SHOWNOACTIVATE);
+            #[cfg(windows)]
+            {
+                sys::set_hwnd(HWND(win.hwnd()?.0));
+                hit::set_interactive(false);
+                hit::start();
+                unsafe {
+                    let _ = ShowWindow(sys::hwnd(), SW_SHOWNOACTIVATE);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                hit::init_window(&win);
+                hit::set_interactive(false);
+                hit::start();
+                let _ = win.show();
             }
             shelf::hook_webview(&win);
-            create_tray(app)?;
+            if debug.is_none() {
+                create_tray(app)?; // a test copy stays out of the person's tray
+            }
             settings::ensure_autostart();
             std::thread::spawn(|| {
                 for s in [5, 55] {
@@ -429,12 +672,17 @@ fn main() {
             });
             let _ = std::fs::remove_dir_all(sys::temp_dir()); // leftovers of the last run
             clip::load();
-            poll::start();
+            // a test copy can be made deaf to the person's own notifications, music, clipboard and downloads
+            if debug.is_none() || std::env::var_os("ISLAND_DEAF").is_none() {
+                poll::start();
+                shelf::start_downloads();
+            }
             audio::start_viz();
-            shelf::start_downloads();
             notif::scan_shortcuts();
             hit::start_hotkey();
             update::start();
+            mon::start();
+            power::start();
             // speedo::start();   // parked: Speedo has no control pipe yet, so there is nothing to talk to
             if let Some(d) = debug.clone() {
                 start_debug(win, d);

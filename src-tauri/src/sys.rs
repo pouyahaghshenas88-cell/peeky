@@ -86,6 +86,7 @@ pub fn com_init() {
 pub fn data_dir() -> PathBuf {
     let dir = match debug_dir() {
         Some(d) => d.join("userdata"),
+        None if crate::pkg::on() => crate::pkg::data_dir().unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(APP_NAME)),
         None => {
             let base = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default());
             let dir = base.join(APP_NAME);
@@ -110,6 +111,21 @@ pub fn data_dir() -> PathBuf {
     };
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+/// The Windows "choose a folder" dialog. None when it was cancelled.
+pub fn pick_folder(title: &str) -> Option<String> {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    unsafe {
+        com_init();
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let o = d.GetOptions().ok()?;
+        d.SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = d.SetTitle(&windows::core::HSTRING::from(title));
+        allow_foreground();
+        d.Show(None).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        Some(pwstr_take(p)).filter(|s| !s.is_empty())
+    }
 }
 pub fn temp_dir() -> PathBuf {
     std::env::temp_dir().join("PeekyShelf")

@@ -15,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::sys;
 
-pub const WIN_W: f64 = 700.0;
-pub const WIN_H: f64 = 430.0;
+pub const WIN_W: f64 = 780.0;
+pub const WIN_H: f64 = 470.0;
 
 pub static INTERACTIVE: AtomicBool = AtomicBool::new(false);
 pub static TYPING: AtomicBool = AtomicBool::new(false); // a text field is open: the window may take the keyboard
@@ -111,12 +111,12 @@ pub fn start() {
         let h = sys::hwnd();
         let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         let (mut last, mut last_emit, mut was_near) = ((i32::MIN, i32::MIN), Instant::now(), false);
-        let (mut down, mut ours, mut said_at) = (false, false, 0u64);
-        let (mut last_topmost, mut last_place) = (Instant::now(), Instant::now());
+        let (mut down, mut ours, mut tick, mut said_at) = (false, false, 0u64, 0u64);
         place(h);
+        let mut calm = false; // the cursor is nowhere near the island and nothing holds the mouse: look less often
         loop {
-            // Away from the overlay, halve wakeups; restore the fast cadence near it.
-            std::thread::sleep(Duration::from_millis(if was_near || down || INTERACTIVE.load(SeqCst) { 16 } else { 32 }));
+            std::thread::sleep(Duration::from_millis(if calm { 60 } else { 16 }));
+            tick += if calm { 4 } else { 1 };
             if !IsWindow(Some(h)).as_bool() {
                 break;
             }
@@ -128,12 +128,10 @@ pub fn start() {
             }
             if !DRAGGING.load(SeqCst) {
                 apply_style(h);
-                if last_topmost.elapsed() >= Duration::from_secs(5) {
-                    last_topmost = Instant::now();
+                if tick % 300 < if calm { 4 } else { 1 } {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
-                if last_place.elapsed() >= Duration::from_secs(2) {
-                    last_place = Instant::now();
+                if tick % 120 < if calm { 4 } else { 1 } {
                     place(h);
                 }
             }
@@ -146,6 +144,8 @@ pub fn start() {
             let scale = GetDpiForWindow(h).max(96) as f64 / 96.0;
             let (x, y) = ((pt.x - r.left) as f64 / scale, (pt.y - r.top) as f64 / scale);
             let near = x > -80.0 && x < WIN_W + 80.0 && y > -80.0 && y < WIN_H + 80.0;
+            // a wider ring wakes the fast pace before the cursor arrives
+            calm = !(x > -400.0 && x < WIN_W + 400.0 && y > -300.0 && y < WIN_H + 300.0) && !INTERACTIVE.load(SeqCst) && !TYPING.load(SeqCst) && !DRAGGING.load(SeqCst) && !down;
             if (near || was_near) && (pt.x, pt.y) != last && last_emit.elapsed() >= Duration::from_millis(30) {
                 last = (pt.x, pt.y);
                 last_emit = Instant::now();
@@ -177,36 +177,55 @@ pub fn start() {
     });
 }
 
-/// The quick-note shortcut (Ctrl+Alt+N). Registered on its own thread, switched with the setting.
+/// Global shortcuts: Ctrl+Alt+N (note), Ctrl+Alt+T (OCR), Ctrl+Alt+Space (command bar), Ctrl+Alt+P (pin), Ctrl+Alt+Q (QR),
+/// Ctrl+Alt+K (wrong keyboard language), Ctrl+Alt+M (microphone).
 pub static HOTKEY_WANTED: AtomicBool = AtomicBool::new(true);
 pub fn start_hotkey() {
     std::thread::spawn(|| unsafe {
-        let mut have = false;
-        let mut failed = false;
+        const KEYS: [(i32, u32, &str); 7] = [
+            (1, 'N' as u32, "Ctrl+Alt+N (quick note)"),
+            (2, 'T' as u32, "Ctrl+Alt+T (text grab)"),
+            (3, VK_SPACE.0 as u32, "Ctrl+Alt+Space (command bar)"),
+            (4, 'P' as u32, "Ctrl+Alt+P (pin screenshot)"),
+            (5, 'Q' as u32, "Ctrl+Alt+Q (QR scan)"),
+            (6, 'K' as u32, "Ctrl+Alt+K (keyboard language)"),
+            (7, 'M' as u32, "Ctrl+Alt+M (microphone)"),
+        ];
+        let mut have = [false; 7];
+        let mut tried = false;
         loop {
             let want = HOTKEY_WANTED.load(SeqCst);
-            if want && !have && !failed {
-                have = RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'N' as u32).is_ok();
-                if !have {
-                    failed = true;
-                    sys::log("Ctrl+Alt+N is taken by another program: quick-note shortcut is off");
-                } else if RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'T' as u32).is_err() {
-                    sys::log("Ctrl+Alt+T is taken by another program: text-grab shortcut is off");
+            if want && !tried {
+                tried = true;
+                for (i, &(id, vk, label)) in KEYS.iter().enumerate() {
+                    if RegisterHotKey(None, id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, vk).is_ok() {
+                        have[i] = true;
+                    } else {
+                        sys::log(&format!("{label} is taken by another program: shortcut is off"));
+                    }
                 }
-            } else if !want && have {
-                let _ = UnregisterHotKey(None, 1);
-                let _ = UnregisterHotKey(None, 2);
-                have = false;
-            }
-            if !want {
-                failed = false;
+            } else if !want && tried {
+                tried = false;
+                for (i, &(id, _, _)) in KEYS.iter().enumerate() {
+                    if have[i] {
+                        let _ = UnregisterHotKey(None, id);
+                        have[i] = false;
+                    }
+                }
             }
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_HOTKEY && msg.wParam.0 == 2 {
-                    crate::ocr::start();
-                } else if msg.message == WM_HOTKEY {
-                    sys::emit("hotkey", "note");
+                if msg.message == WM_HOTKEY {
+                    match msg.wParam.0 {
+                        1 => sys::emit("hotkey", "note"),
+                        2 => crate::ocr::start(),
+                        3 => sys::emit("hotkey", "cmd"),
+                        4 => crate::pin::start(),
+                        5 => crate::qr::start(),
+                        6 => crate::layout::fix(),
+                        7 => sys::emit("hotkey", "mic"),
+                        _ => {}
+                    }
                 }
             }
             std::thread::sleep(Duration::from_millis(40));
