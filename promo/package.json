@@ -1,0 +1,25 @@
+{
+  "name": "peeky-promo",
+  "version": "1.0.0",
+  "description": "Peeky product promo (Remotion). Captures the real ui/ and composes a 40 s 1080p30 MP4.",
+  "scripts": {
+    "capture": "node capture/capture.cjs frames 40",
+    "audio": "python3 audio/generate-audio.py",
+    "studio": "remotion studio",
+    "render": "remotion render PeekyPromo out/Peeky_Final_Promo.mp4 --codec=h264 --audio-codec=aac",
+    "still": "remotion still PeekyPromo out/Preview.png --frame=165"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.1.0",
+    "@remotion/cli": "^4.0.250",
+    "@remotion/renderer": "^4.0.250",
+    "@sparticuz/chromium": "^131.0.1",
+    "playwright-core": "^1.49.1",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.250"
+  },
+  "private": true
+}

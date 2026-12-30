@@ -1,0 +1,7 @@
+# dependencies and build output: reinstall with `npm ci`, regenerate with the scripts
+node_modules/
+out/
+# generated media (regenerate: npm run audio, npm run capture, then encode frames, see README)
+public/media/
+public/audio/*.wav
+capture/generated/
