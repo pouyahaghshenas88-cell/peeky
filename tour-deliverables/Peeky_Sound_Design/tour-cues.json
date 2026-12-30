@@ -1,0 +1,117 @@
+[
+  {
+    "time_s": 0.0,
+    "name": "media",
+    "kind": "soft"
+  },
+  {
+    "time_s": 0.9,
+    "name": "settings",
+    "kind": "soft"
+  },
+  {
+    "time_s": 2.3,
+    "name": "toolbar",
+    "kind": "soft"
+  },
+  {
+    "time_s": 3.6,
+    "name": "themes",
+    "kind": "bright"
+  },
+  {
+    "time_s": 5.9,
+    "name": "spider-man",
+    "kind": "bright"
+  },
+  {
+    "time_s": 6.9,
+    "name": "iron-man",
+    "kind": "bright"
+  },
+  {
+    "time_s": 7.9,
+    "name": "eyes",
+    "kind": "soft"
+  },
+  {
+    "time_s": 9.4,
+    "name": "otp",
+    "kind": "bright"
+  },
+  {
+    "time_s": 10.6,
+    "name": "keyboard",
+    "kind": "soft"
+  },
+  {
+    "time_s": 11.4,
+    "name": "mic",
+    "kind": "soft"
+  },
+  {
+    "time_s": 12.4,
+    "name": "pin",
+    "kind": "soft"
+  },
+  {
+    "time_s": 13.1,
+    "name": "ocr",
+    "kind": "soft"
+  },
+  {
+    "time_s": 13.8,
+    "name": "qr",
+    "kind": "soft"
+  },
+  {
+    "time_s": 14.5,
+    "name": "recording",
+    "kind": "soft"
+  },
+  {
+    "time_s": 16.1,
+    "name": "command",
+    "kind": "soft"
+  },
+  {
+    "time_s": 17.2,
+    "name": "notes",
+    "kind": "soft"
+  },
+  {
+    "time_s": 20.4,
+    "name": "power",
+    "kind": "soft"
+  },
+  {
+    "time_s": 21.8,
+    "name": "shelf",
+    "kind": "soft"
+  },
+  {
+    "time_s": 22.8,
+    "name": "smart-copy",
+    "kind": "soft"
+  },
+  {
+    "time_s": 23.4,
+    "name": "download",
+    "kind": "soft"
+  },
+  {
+    "time_s": 24.2,
+    "name": "beam",
+    "kind": "bright"
+  },
+  {
+    "time_s": 26.8,
+    "name": "monitor",
+    "kind": "soft"
+  },
+  {
+    "time_s": 28.8,
+    "name": "vault",
+    "kind": "soft"
+  }
+]
